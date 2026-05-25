@@ -1,16 +1,17 @@
 {
 	"name": "ODB Cruise API",
 	"type": "module",
-	"version": "0.3.4",
+	"version": "0.3.5",
 	"description": "Cruise API of ODB",
 	"main": "index.mjs",
 	"scripts": {
 		"start": "node --watch ./src/index.mjs",
 		"estart": "node --watch ./esbuild.mjs start",
-		"test": "pnpm test:csr-normalize && pnpm test:csr-upload && pnpm test:tz",
+		"test": "pnpm test:csr-normalize && pnpm test:csr-upload && pnpm test:tz && pnpm test:overwrite",
 		"test:csr-normalize": "node ./tests/verify-csr-instrument-normalization.mjs",
 		"test:csr-upload": "node ./tests/verify-csr-upload-flow.mjs",
 		"test:tz": "node ./tests/verify-timezone-formatter.mjs",
+		"test:overwrite": "node ./tests/verify-overwrite-replacement.mjs",
 		"build": "rm -rf build && node ./esbuild.mjs build",
 		"prod": "node --watch ./build/index.mjs"
 	},
