@@ -26,7 +26,7 @@ const logResponse = async (req, reply) => {
 export const registerRequestLogging = app => {
   app.decorateRequest('logSource', null)
   app.addHook('onRequest', async req => {
-    // HTTP/2 may release the socket before onResponse runs.
+    // The client may disconnect before onResponse runs.
     req.logSource = requestSource(req)
   })
   app.addHook('onResponse', logResponse)

@@ -1,7 +1,7 @@
 {
 	"name": "ODB Cruise API",
 	"type": "module",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"description": "Cruise API of ODB",
 	"main": "index.mjs",
 	"scripts": {
@@ -10,6 +10,7 @@
 		"estart": "node --watch ./esbuild.mjs start",
 		"csr-token": "node ./scripts/token.mjs",
 		"test": "pnpm test:csr-normalize && pnpm test:csr-upload && pnpm test:instrument-descriptions && pnpm test:tz && pnpm test:overwrite && pnpm test:error-handling && pnpm test:csv-error-handling && pnpm test:security",
+		"test:proxy": "node ./tests/verify-nginx.mjs",
 		"test:security": "node ./tests/verify-csr-security.mjs",
 		"test:csr-normalize": "node ./tests/verify-csr-instrument-normalization.mjs",
 		"test:csr-upload": "node ./tests/verify-csr-upload-flow.mjs",

@@ -21,7 +21,7 @@ const apiConf = {
           '* This swagger-UI provides trials of ODB Cruise API.\n' +
           '* Directly using these APIs by HTTP GET method (shown as the block of Request URL) can be even much faster.\n' +
           '* Note that *this UI may get stuck if too much data being queryed.*',
-        version: '0.4.0'
+        version: '0.4.1'
       },
       securityDefinitions: {
         Bearer: {
@@ -29,7 +29,7 @@ const apiConf = {
           description: 'Paste your csr_ token with or without the Bearer prefix. Never share generated curl examples.'
         }
       },
-      schemes: ['https'],
+      // Swagger 2 inherits the document origin when host and schemes are omitted.
       consumes: ['application/json'],
       produces: ['application/json'],
     },
@@ -38,7 +38,8 @@ const apiConf = {
 export const uiConf = {
     routePrefix: '/cruise',
     staticCSP: true,
-    transformStaticCSP: (header) => header,
+    // Keep requests same-origin, including on the local HTTP listener.
+    transformStaticCSP: header => header.replace('upgrade-insecure-requests;', "connect-src 'self';"),
     uiConfig: {
       validatorUrl: null,
       persistAuthorization: false,

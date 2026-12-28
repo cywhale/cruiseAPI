@@ -4,11 +4,10 @@ import Env from '@fastify/env'
 import S from 'fluent-json-schema'
 import Swagger from '@fastify/swagger'
 import SwaggerUI from '@fastify/swagger-ui'
-import { readFileSync } from 'fs'
 import { join } from 'desm'
 import srvapp from './srvapp.mjs'
 import { registerRequestLogging } from './module/requestLog.mjs'
-import apiConf, { uiConf }  from './module/swagger_config.mjs'
+import apiConf, { uiConf } from './module/swagger_config.mjs'
 
 const logFatalProcessError = (eventName, err) => {
   const detail = err instanceof Error ? err.stack : err
@@ -40,40 +39,28 @@ process.on('warning', (warning) => {
   }))
 })
 
-const configSecServ = async (certDir='../config') => {
-  const readCertFile = (filename) => {
-    return readFileSync(join(import.meta.url, certDir, filename))
-  }
-  const [key, cert] = await Promise.all(
-    [readCertFile('privkey.pem'), readCertFile('fullchain.pem')])
-  return { key, cert, allowHTTP1: true }
-}
-
 const startServer = async () => {
   const PORT = Number.parseInt(process.env.PORT ?? '3010', 10)
   if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
     throw new Error(`Invalid PORT: ${process.env.PORT}`)
   }
 
-  const {key, cert, allowHTTP1} = await configSecServ()
   const fastify = Fastify({
-      http2: true,
-      trustProxy: false,
-      https: {key, cert, allowHTTP1},
-      requestTimeout: 5000,
-      disableRequestLogging: true,
-      logger: {
-        redact: ['req.headers.authorization', 'headers.authorization', 'req.url', 'req.body'],
-        serializers: {
-          req: req => ({ method: req.method, route: req.routeOptions?.url }),
-          err: err => ({ type: err.name, code: err.code })
-        }
-      },
-      ajv: {
-        customOptions: {
-          coerceTypes: 'array'
-        }
+    trustProxy: false,
+    requestTimeout: 5000,
+    disableRequestLogging: true,
+    logger: {
+      redact: ['req.headers.authorization', 'headers.authorization', 'req.url', 'req.body'],
+      serializers: {
+        req: req => ({ method: req.method, route: req.routeOptions?.url }),
+        err: err => ({ type: err.name, code: err.code })
       }
+    },
+    ajv: {
+      customOptions: {
+        coerceTypes: 'array'
+      }
+    }
   })
 
   fastify.register(Env, {
@@ -120,7 +107,7 @@ const startServer = async () => {
   process.once('SIGINT', () => void closeServer('SIGINT'))
   process.once('SIGTERM', () => void closeServer('SIGTERM'))
 
-  const address = await fastify.listen({ port: PORT })
+  const address = await fastify.listen({ host: '127.0.0.1', port: PORT })
   fastify.log.info(`server listening on ${address}`)
   return fastify
 }

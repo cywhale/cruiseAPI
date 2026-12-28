@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.4.1
 
+- Terminate public TLS at nginx. Fastify listens on loopback HTTP without PEM files. Switch the nginx upstream protocol with this release.
+- Use the current origin for Swagger UI requests on both HTTPS and local HTTP.
 - Ignore empty ship, crid, leader, user and plan filters in CSR searches while still requiring an effective criterion.
 - Record X-Real-IP and bounded, sanitized, untrusted X-Forwarded-For in request and audit logs for investigation only.
 

@@ -1,0 +1,6 @@
+--- routes.conf
++++ routes.conf
+@@ -132,2 +132,2 @@
+-  proxy_pass https://cruise;
++  proxy_pass http://cruise;
+ }

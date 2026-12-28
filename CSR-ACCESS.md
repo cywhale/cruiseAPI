@@ -62,6 +62,21 @@ unset CSR_AUTH
 
 寫入佇列限單一 API 程序。不要同時執行多個寫入實例或由其他程式直接異動 CSR。多筆資料先驗證再依序寫入，資料庫故障時可能已部分完成，請先核對再重試，尤其是 append。不要對已有重複文件的航次使用 overwrite。
 
+## v0.4.1 的 HTTP 與 TLS 切換
+
+對外網址維持 `https://api.odb.ntu.edu.tw/cruise/`。nginx 終止 TLS，透過 HTTP/1.1 連到同台的 `127.0.0.1:3010`。Fastify 不讀取 PEM，憑證續期只需在 nginx 處理。保留 `trustProxy: false`、來源標頭、IP 限制與 20 MB 上傳限制。禁止將 3010 對外開放。
+
+本機 Swagger 使用 `http://127.0.0.1:3310/cruise/`（`PORT=3310 pnpm start`）。Swagger 依文件所在網址決定協定和主機。遠端測試請使用 SSH 通道或 HTTPS。更換 PORT 仍會使用現有資料庫及 Token，請勿在正式設定下另開寫入程序。
+
+在 Linux 安裝 nginx、OpenSSL、patch 和 mongod 後，於隔離工作樹執行 `pnpm test`、`pnpm build`、`pnpm test:proxy`。最後一項會啟動臨時 MongoDB 與 nginx，依序測試原始碼和編譯版，模擬 MSSQL 未啟動。它使用假航次及獨立 Token，不載入正式設定。
+
+### 首次切換與回復
+
+1. 完成下節的備份及核准。備份 `/etc/nginx/conf2.d/routes.conf`，保留舊 PEM 供回復。從新版工作樹執行 `patch --dry-run --forward --fuzz=0 /etc/nginx/conf2.d/routes.conf < deploy/cruise-http.patch`。確認 `proxy_pass https://cruise;` 只出現一次且位於 `location /cruise`。補丁僅將其改成 `proxy_pass http://cruise;`，保留 URI 與原有標頭。
+2. 安排短暫維護時段，暫停寫入並等現有請求完成。由管理者執行 `sudo patch --forward --fuzz=0 /etc/nginx/conf2.d/routes.conf < deploy/cruise-http.patch`，再執行 `sudo nginx -t`。失敗時還原設定並停止切換。
+3. 更新正式程式，執行 `pm2 restart csrqry`，確認 `curl -fsS http://127.0.0.1:3010/cruise/json -o /dev/null` 成功，立即執行 `sudo systemctl reload nginx`。兩端協定不同的短暫期間可能回 502。核對外部 HTTPS、Swagger、CSR、CSV、船位及日誌後再恢復流量。
+4. 若切換失敗，維持暫停寫入，還原原本的 nginx 路由、舊版程式與可用 PEM，驗證 `sudo nginx -t`，重啟 csrqry 並重新載入 nginx，確認 HTTPS 服務恢復。此切換無資料庫遷移，不需回復資料庫。
+
 ## 部署與還原
 
 1. 先通知 Windows 上傳人員、Swagger 編輯者、兩個轉送網站、整船匯入、Python 及 QC 使用者。確認公開代理不會代加寫入憑證，請管理者確認 nginx 保留 Authorization 並不記錄敏感內容。

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import Fastify from 'fastify'
 import swagger from '@fastify/swagger'
+import swaggerUI from '@fastify/swagger-ui'
 import mongoose from 'mongoose'
 import apiConf, { uiConf } from '../src/module/swagger_config.mjs'
 import router from '../src/router.mjs'
@@ -50,6 +51,7 @@ app.decorate('CSR', Object.assign(MockCSR, {
   async deleteOne () { writes++; return { deletedCount: count } }
 }))
 await app.register(swagger, apiConf)
+await app.register(swaggerUI, uiConf)
 await app.register(xmlHandler)
 let revokeDuringUpload = false
 const parse = app.onFile
@@ -79,7 +81,27 @@ try {
   const released = await app.inject({ url: '/released-socket', remoteAddress: '203.0.113.42' })
   assert.equal(released.statusCode, 200)
   assert.equal(requestLogs.find(r => r.route === '/released-socket').peer, '203.0.113.42')
+  const ui = await app.inject({ url: '/cruise/' })
+  assert.equal(ui.statusCode, 200)
+  assert.match(ui.body, /swagger-initializer\.js/)
+  const policy = ui.headers['content-security-policy']
+  assert.match(policy, /default-src 'self'/)
+  assert.match(policy, /connect-src 'self'/)
+  assert.doesNotMatch(policy, /upgrade-insecure-requests/)
   const spec = app.swagger()
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  for (const proto of ['http', 'https']) {
+    const res = await app.inject({
+      url: '/cruise/json',
+      headers: { 'x-forwarded-proto': proto, 'x-forwarded-host': 'ignored.invalid' }
+    })
+    assert.equal(res.statusCode, 200)
+    const doc = res.json()
+    assert.equal(doc.host, undefined)
+    assert.equal(doc.schemes, undefined)
+    assert.equal(doc.info.version, pkg.version)
+    assert.equal(doc.securityDefinitions.Bearer.name, 'Authorization')
+  }
   assert.equal(spec.securityDefinitions.Bearer.name, 'Authorization')
   assert.equal(Object.values(spec.paths).flatMap(p => Object.values(p)).filter(x => x.security).length, 5)
   const form = spec.paths['/test/data/upload'].post.parameters
