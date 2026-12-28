@@ -9,9 +9,19 @@ import xmlHandler from '../src/plugins/xmlHandler.mjs'
 import csv from '../src/plugins/convertCSV.mjs'
 import schema from '../src/models/csrSchema.mjs'
 import { authenticate, issue, updateTokens } from '../src/module/tokens.mjs'
+import { registerRequestLogging, requestSource } from '../src/module/requestLog.mjs'
 import { securityFixture } from './securityFixture.mjs'
 
-const app = Fastify()
+const requestLogs = []
+const app = Fastify({
+  disableRequestLogging: true,
+  logger: { stream: { write: line => requestLogs.push(JSON.parse(line)) } }
+})
+registerRequestLogging(app)
+app.get('/released-socket', async req => {
+  req.raw.socket.remoteAddress = undefined
+  return {}
+})
 const fixture = await securityFixture(app)
 const basic = {
   ShipName: 'TESTSHIP', CruiseID: 'TEST001', LeaderName: 'Test Name', PlanName: 'Test (I)',
@@ -66,13 +76,22 @@ const send = (code, headers, mode = 'stop', content = JSON.stringify(doc), ext =
     '\r\n--testcsr\r\nContent-Disposition: form-data; name="mode"\r\n\r\n' + mode + '\r\n--testcsr--\r\n')
 
 try {
+  const released = await app.inject({ url: '/released-socket', remoteAddress: '203.0.113.42' })
+  assert.equal(released.statusCode, 200)
+  assert.equal(requestLogs.find(r => r.route === '/released-socket').peer, '203.0.113.42')
   const spec = app.swagger()
   assert.equal(spec.securityDefinitions.Bearer.name, 'Authorization')
   assert.equal(Object.values(spec.paths).flatMap(p => Object.values(p)).filter(x => x.security).length, 5)
   const form = spec.paths['/test/data/upload'].post.parameters
   assert.ok(form.some(p => p.name === 'data' && p.type === 'file' && p.in === 'formData' && p.required))
   assert.ok(form.some(p => p.name === 'mode' && p.in === 'formData'))
-  const spoof = { 'x-forwarded-for': '192.168.1.56', 'x-real-ip': '192.168.1.56' }
+  const source = headers => requestSource({ raw: { socket: { remoteAddress: '127.0.0.1' } }, headers })
+  assert.deepEqual(source({}), { peer: '127.0.0.1', xRealIp: null, xForwardedForUntrusted: null })
+  assert.equal(source({ 'x-real-ip': 'invalid' }).xRealIp, null)
+  assert.equal(source({ 'x-real-ip': '2001:db8::1' }).xRealIp, '2001:db8::1')
+  assert.equal(source({ 'x-forwarded-for': 'a\r\n\t\x00\x7f\x85\u2028\u2029b' }).xForwardedForUntrusted, 'ab')
+  const forwarded = '192.168.1.56, 203.0.113.9, ' + 'x'.repeat(512)
+  const spoof = { 'x-forwarded-for': forwarded, 'x-real-ip': '192.168.1.56' }
   for (const [method, path] of [['PATCH', base], ['DELETE', base], ['DELETE', bulk],
     ['DELETE', bulk.replace('start', 'updated')], ['POST', upload]]) {
     await call(401, method, path, spoof)
@@ -115,6 +134,9 @@ try {
   await send(400, all, 'overwrite', JSON.stringify([doc, {}]))
   await call(400, 'POST', upload, all, { data: doc })
   for (const path of ['', '?ship=', '?ship=*', '?url=x', '?format=csv', '?append=Physical',
+    '?ship=&crid=&leader=&user=&plan=&append=', '?ship=&crid=*&leader=*&user=*&plan=*&append=',
+    '?ship=&ship=TEST', '?ship=%20&plan=Test', '?ship=TEST&item=', '?ship=TEST&start=',
+    '?ship=TEST&format=', '?ship=TEST&unknown=', '/TESTSHIP/TEST001?ship=',
     '?ship=TEST&ship=TEST', '?ship[$ne]=x', '?ship=TEST|', '?crid=T00[', '?crid=a)',
     '?plan=%', '?plan=test%FF', '?ship=%00', '?start=2025-02-30', '?ship=TEST&tz=16', '?plan=****',
     '/*/*', '/TESTSHIP/TEST001?url=x', '?ship=TEST&append=wrong', '?ship=TEST&unknown=x']) {
@@ -128,6 +150,13 @@ try {
   for (const body of [{ field }, { field, value: 42 }, { field, value: { test: true } },
     { field, value: 'TEST002', extra: true }]) await call(400, 'PATCH', base, patch, body)
   assert.equal(reads + writes, 0)
+  const dates = 'start=2025-01-01&end=2026-12-31'
+  await call(200, 'GET', '/csrqry?' + dates)
+  const dateOnly = findArgs[0]
+  await call(200, 'GET', '/csrqry?ship=&crid=*&leader=*&user=*&plan=*&' + dates + '&append=')
+  assert.deepEqual(findArgs[0], dateOnly)
+  await call(200, 'GET', '/csrqry?ship=&crid=&leader=&user=&plan=&' + dates + '&append=&format=csv&tz=8')
+  assert.deepEqual(findArgs[0], dateOnly)
   await call(200, 'GET', base)
   await call(200, 'GET', '/csrqry?ship=TESTSHIP')
   assert.equal(findArgs[2].limit, undefined)
@@ -169,7 +198,7 @@ try {
     assert.ok(!response.body.includes('private detail'))
   }
   failure = null
-  await call(200, 'PATCH', base, patch, rename)
+  await call(200, 'PATCH', base, { ...patch, ...spoof }, rename)
   await call(204, 'DELETE', base, all)
   await send(201, uploader)
   collision = true
@@ -185,8 +214,20 @@ try {
   await call(401, 'PATCH', base, patch, rename)
   assert.equal(writes, 7)
   const logs = (await Promise.all((await readdir(fixture.logs)).map(f => readFile(fixture.logs + '/' + f, 'utf8')))).join('')
-  const results = logs.trim().split('\n').map(line => JSON.parse(line))
-    .filter(r => r.event === 'result' && r.action === 'patch')
+  const events = logs.trim().split('\n').map(line => JSON.parse(line))
+  for (const status of [401, 200]) {
+    const request = requestLogs.find(r => r.method === 'PATCH' && r.status === status && r.xRealIp)
+    assert.ok(request)
+    const audit = events.filter(r => r.requestId === request.reqId)
+    assert.deepEqual(audit.map(r => r.event).sort(), status === 401 ? ['response'] : ['attempt', 'response', 'result'])
+    for (const entry of [request, ...audit]) {
+      assert.equal(entry.peer, '127.0.0.1')
+      assert.equal(entry.xRealIp, spoof['x-real-ip'])
+      assert.equal(entry.xForwardedForUntrusted, forwarded.slice(0, 512))
+    }
+  }
+  assert.ok(!JSON.stringify(requestLogs).includes(rawToken))
+  const results = events.filter(r => r.event === 'result' && r.action === 'patch')
   assert.deepEqual(results.map(r => r.status), [409, 400, 500, 200])
   assert.ok(logs.includes('TEST002') && !logs.includes('csr_') && !logs.includes(basic.LeaderName))
 } finally {

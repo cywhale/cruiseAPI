@@ -26,6 +26,8 @@ const remove = (path, extra = {}) => app.inject({
   method: 'DELETE', url: '/test/csrqry/' + path, headers: { ...headers, ...extra }
 })
 try {
+  const emptyShip = await remove('start/2026-01-01?ship=&end=2026-01-02')
+  assert.equal(emptyShip.statusCode, 400)
   for (const path of ['TESTSHIP/TEST001', 'start', 'updated']) {
     const single = path.includes('/')
     const url = single ? path : path + '/2026-01-01?ship=TESTSHIP&end=2026-01-02'

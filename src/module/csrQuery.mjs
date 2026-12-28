@@ -13,10 +13,11 @@ const fields = {
   user: ['CruiseBasicData.LeaderName', 'CruiseBasicData.Technician', 'Participants.Name'],
   item: ['CruiseData.Item', ...sections.slice(1).map(key => key + '.Equipment')]
 }
+const optionalFilters = ['ship', 'crid', 'leader', 'user', 'plan']
 const options = ['format', 'tz', 'append']
 const filters = [...Object.keys(fields), 'start', 'end']
 
-export const checkQuery = (req, keys) => {
+export const checkQuery = (req, keys, allowEmpty = []) => {
   // Run before AJV can remove extra fields or coerce arrays.
   const raw = req.raw.url.split('?').slice(1).join('?')
   // Validate the wire representation only. Never decode parsed values again.
@@ -27,7 +28,9 @@ export const checkQuery = (req, keys) => {
   }
   for (const [key, value] of Object.entries(req.query)) {
     if (!keys.includes(key) || typeof value !== 'string' || value.length > 512 ||
-        /[\x00-\x1f\x7f\ufffd]/.test(value) || (!value.trim() && key !== 'append')) badRequest()
+        /[\x00-\x1f\x7f\ufffd]/.test(value)) badRequest()
+    if (value === '' && allowEmpty.includes(key)) continue
+    if (!value.trim() && key !== 'append') badRequest()
   }
 }
 
@@ -74,7 +77,7 @@ const pattern = (value, key) => {
 }
 
 export const buildQuery = (req, detail) => {
-  checkQuery(req, detail ? options : [...filters, ...options])
+  checkQuery(req, detail ? options : [...filters, ...options], detail ? [] : optionalFilters)
   const q = detail ? { ...req.query, ship: req.params.ship, crid: req.params.id } : req.query
   if (q.format && !/^(csv|json)$/i.test(q.format)) badRequest()
   const offset = parseTimezoneOffset(q.tz)
@@ -82,7 +85,7 @@ export const buildQuery = (req, detail) => {
   const query = {}
   const and = []
   for (const [key, paths] of Object.entries(fields)) {
-    if (q[key] === undefined || q[key].trim() === '*') continue
+    if (q[key] === undefined || (!detail && q[key] === '') || q[key].trim() === '*') continue
     const expressions = list(q[key]).map(value => pattern(value, key))
     const condition = { $in: expressions }
     if (paths.length === 1) query[paths[0]] = condition
@@ -109,6 +112,11 @@ export const querySchema = detail => ({
   type: 'object',
   additionalProperties: false,
   properties: Object.fromEntries((detail ? options : [...filters, ...options]).map(name => [
-    name, { type: 'string', maxLength: 512, ...(name === 'tz' && { description: 'UTC offset, e.g. 8 or -05:30' }) }
+    name, {
+      type: 'string',
+      maxLength: 512,
+      ...(optionalFilters.includes(name) && { description: 'Empty string is ignored. At least one effective filter is required.' }),
+      ...(name === 'tz' && { description: 'UTC offset, e.g. 8 or -05:30' })
+    }
   ]))
 })

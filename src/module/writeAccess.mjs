@@ -2,6 +2,7 @@ import { appendFile, mkdir, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { authenticate, defaultFile } from './tokens.mjs'
+import { requestSource } from './requestLog.mjs'
 import { checkQuery } from './csrQuery.mjs'
 
 const auditPath = fileURLToPath(new URL('../../logs/audit/', import.meta.url))
@@ -12,7 +13,7 @@ const audit = async (app, req, event, status) => {
   const day = time.slice(0, 10)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const line = {
-    time, event, status, requestId: req.id, peer: req.raw.socket.remoteAddress,
+    time, event, status, requestId: req.id, ...requestSource(req),
     action: req.csrAction, user: req.actor?.user, tokenId: req.actor?.id,
     target: req.auditTarget
   }

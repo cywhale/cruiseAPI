@@ -6,7 +6,7 @@ GET 不需要 Token。保留人名、整船查詢、JSON 與 CSV，不強制分�
 
 - `/cruise/csrqry?ship=NOR1` 可查整船。`/cruise/csrqry/NOR1/T057` 可查單一航次。
 - `/cruise/csrqry?ship=OR1,OR2,OR3,NOR1,NOR2,NOR3&crid=*&leader=*&user=*&plan=*&start=2024-01-01&end=2024-12-31&append=&format=csv&tz=8` 保留原有時間邊界和輸出時區。
-- 至少提供一項有效篩選。只有星號、輸出選項或 append 不算篩選。未知、重複、格式錯誤或空值參數回 400，允許 `append=`。日期使用 YYYY-MM-DD 或 ISO 日期時間，建議明示 UTC。時間區間比較 StartDate，含兩端。
+- 至少提供一項有效篩選。只有星號、輸出選項或 append 不算篩選。清單查詢的 `ship`、`crid`、`leader`、`user`、`plan` 空字串視為未提供，也允許 `append=`。只有 `ship=` 或沒有有效條件仍回 400。未知、重複、格式錯誤或其他空值參數回 400。日期使用 YYYY-MM-DD 或 ISO 日期時間，建議明示 UTC。時間區間比較 StartDate，含兩端。
 - 查詢值最多 512 字元，多選最多 32 項，每項最多 3 個星號。船名和航次支援英數、底線、點與連字號。user 和 item 同時提供時兩者都須符合。MongoDB 查詢逾 15 秒會失敗，不會悄悄截短。
 - CORS 預設允許 api.odb、cruise.oc、service.oc 和 odbview.oc 的 NTU HTTPS 網站。可用 `CSR_CORS_ORIGINS` 提供逗號分隔的完整來源覆蓋預設。IP 和轉送標頭不授予權限。
 
@@ -67,5 +67,5 @@ unset CSR_AUTH
 1. 先通知 Windows 上傳人員、Swagger 編輯者、兩個轉送網站、整船匯入、Python 及 QC 使用者。確認公開代理不會代加寫入憑證，請管理者確認 nginx 保留 Authorization 並不記錄敏感內容。
 2. 備份現行版本含未提交修改、設定與 CSR，驗證能在隔離環境還原。測試環境使用獨立資料庫與假船假航次。執行 `pnpm test`、`pnpm build`，分別測試原始碼及編譯版。以測試站驗證 Windows 和 Swagger 真實操作。
 3. 先核發必要憑證。確認仍為單一程序、批次刪除關閉、日誌目錄可寫、使用最小權限資料庫帳號。取得核准後執行 `pm2 restart csrqry`，核對 PM2 狀態、合法 GET 和 CSV、既有前端查詢。勿對正式資料執行測試寫入。
-4. `logs/audit/csr-audit-YYYY-MM-DD.jsonl` 依 UTC 分檔，於寫入事件時清理超過 180 天的稽核檔。記錄連線對端、操作者代號、目標與結果，不信任轉送來源。觀察 401、403、409、500、查詢耗時及稽核失敗。調查中須另行保全證據，禁止清除 PM2 日誌。
+4. `logs/audit/csr-audit-YYYY-MM-DD.jsonl` 依 UTC 分檔，於寫入事件時清理超過 180 天的稽核檔。記錄操作者代號、目標與結果。請求與稽核日誌均保留連線對端 `peer`、格式有效的 `xRealIp` 和不可信的 `xForwardedForUntrusted`（移除控制字元，最多 512 字元）。兩個標頭僅供調查，不能作為授權依據。觀察 401、403、409、500、查詢耗時及稽核失敗。調查中須另行保全證據，禁止清除 PM2 日誌。
 5. 若需回復，先由管理者封鎖寫入，再還原部署前程式快照，保留已輪替的資料庫密碼、Token 與日誌。經核准重啟並驗證唯讀服務。舊程式缺乏寫入授權，不能直接恢復對外寫入。資料還原另行審核。

@@ -7,6 +7,7 @@ import SwaggerUI from '@fastify/swagger-ui'
 import { readFileSync } from 'fs'
 import { join } from 'desm'
 import srvapp from './srvapp.mjs'
+import { registerRequestLogging } from './module/requestLog.mjs'
 import apiConf, { uiConf }  from './module/swagger_config.mjs'
 
 const logFatalProcessError = (eventName, err) => {
@@ -97,10 +98,7 @@ const startServer = async () => {
       .valueOf()
   })
 
-  fastify.addHook('onResponse', async (req, reply) => {
-    req.log.info({ method: req.method, route: req.routeOptions.url, status: reply.statusCode,
-      peer: req.raw.socket.remoteAddress }, 'Request completed')
-  })
+  registerRequestLogging(fastify)
   fastify.register(Swagger, apiConf)
   fastify.register(SwaggerUI, uiConf)
   fastify.register(srvapp)

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Ignore empty ship, crid, leader, user and plan filters in CSR searches while still requiring an effective criterion.
+- Record X-Real-IP and bounded, sanitized, untrusted X-Forwarded-For in request and audit logs for investigation only.
+
 ## v0.4.0
 
 ### Security
