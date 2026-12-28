@@ -35,21 +35,21 @@ export default async function (fastify, opts) {
         min: 0
       }
     }
-  }).ready(async () => {
-    try { // first connection
-      const { shipdb } = fastify
-      fastify.log.info({actor: 'Knex'}, 'Connected to SHIP mssql database & first query trial...')
-      shipdb.raw(
-          'SELECT TOP 1 lon as "longitude", lat as "latitude", ctime as "ctime"' +
-          //'updtime as "updtime", source as "source" ' +
-          `From ${fastify.config.TABLE_NOR1}`
-      ).then(data => {
-        fastify.log.info('Test SHIPDB first data' + JSON.stringify(data))
-        //next()
-      })
-    } catch(err) {
-      fastify.log.error({actor: 'Knex'}, 'Error: Knex for SHIPDB Register failed.' + err)
-      //next()
+  })
+
+  fastify.register(async function shipDatabaseProbe (instance) {
+    try {
+      instance.log.info({ actor: 'Knex' }, 'Testing SHIP MSSQL connection')
+      const data = await instance.shipdb.raw(
+        'SELECT TOP 1 lon as "longitude", lat as "latitude", ctime as "ctime"' +
+        ` From ${instance.config.TABLE_NOR1}`
+      )
+      instance.log.info({ actor: 'Knex', rows: data.length }, 'SHIP MSSQL connection test succeeded')
+    } catch (err) {
+      instance.log.error(
+        { actor: 'Knex', err },
+        'SHIP MSSQL connection test failed; vessel routes remain available for retry'
+      )
     }
   })
 
@@ -58,32 +58,19 @@ export default async function (fastify, opts) {
     options: Object.assign({ url: fastify.config.MONGO_CONNECT }, opts)
   })
 
-  fastify.register(Cors, (instance) => {
-    return (req, callback) => {
-      const corsOptions = {
-        origin: true,
-        credentials: true,
-        preflight: true,
-        preflightContinue: true,
-        methods: ['GET', 'POST', 'OPTIONS'], //'HEAD', 'PUT', 'PATCH', 'DELETE'
-        allowedHeaders: ['Origin', 'X-Requested-With', 'Content-Type', 'Accept', 'Keep-Alive', 'User-Agent',
-                         'Cache-Control', 'Authorization', 'DNT', 'X-PINGOTHER', 'Range'],
-        exposedHeaders: ['Content-Range'],
-        maxAge: 86400,
-      };
-      // do not include CORS headers for requests from localhost
-      if (/^localhost$/m.test(req.headers.origin)) {
-        corsOptions.origin = false
-      }
-      callback(null, corsOptions)
-    }
+  const origins = fastify.config.CSR_CORS_ORIGINS?.split(',').map(x => x.trim()).filter(Boolean)
+  fastify.register(Cors, {
+    origin: origins ?? [
+      'https://api.odb.ntu.edu.tw', 'https://cruise.oc.ntu.edu.tw',
+      'https://odbview.oc.ntu.edu.tw', 'https://service.oc.ntu.edu.tw'
+    ],
+    credentials: false,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With', 'Range', 'X-CSR-Confirm'],
+    exposedHeaders: ['Content-Range'],
+    maxAge: 600
   })
-/* parsingCode not yet...
-  fastify.addContentTypeParser('application/xml', (req, done) => {
-    const parsedBody = parsingCode(req)
-    done(null, parsedBody)
-  })
-*/
+
   fastify.register(Static, {
     root: join(import.meta.url, '..', 'public'),
     prefix: `${fastify.config.BASE_URL}/form`,

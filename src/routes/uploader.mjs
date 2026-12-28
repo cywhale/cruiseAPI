@@ -1,128 +1,66 @@
-//import fs, { readFileSync } from 'fs'
-//import util from 'util'
-//import { pipeline } from 'stream'
-//import concatStream from 'concat-stream'
+import MultiPart from '@fastify/multipart'
+import { writeCSRRecords } from '../module/csrUploadWriter.mjs'
+import { protectedWrite } from '../module/writeAccess.mjs'
+import { badRequest, identifier } from '../module/csrQuery.mjs'
+
 export const autoPrefix = '/data'
 
-export default async function apirest (fastify, opts) {
+export default async function uploader (fastify) {
   const { CSR, onFile } = fastify
+  fastify.register(MultiPart, {
+    limits: { files: 1, fields: 1, parts: 3, fileSize: 20000000, fieldSize: 32, fieldNameSize: 32 }
+  })
 
-  fastify.post('/upload', {
-      schema: { //https://github.com/fastify/fastify-multipart/blob/master/callback.md
-        description: 'Upload CSR XML',
-        tags: ['UPLOAD'],
-        body: {
-          type: 'object',
-          //required: [''], //mode can be none, or 'append'/'overwrite'/'stop'(default, if none)
-          properties: {
-            mode: { type: 'string' },
-          //data: { type: 'array', items: 'MultipartFileType#' } //data file is not mentioned here because it will be handled separately
-          }
-        }
+  const prepare = async (req, reply) => {
+    if (!req.isMultipart()) badRequest()
+    let data, mode
+    try {
+      for await (const part of req.parts()) {
+        if (part.file && part.fieldname === 'data' && part.filename && !data) {
+          await onFile(part)
+          if (part.file.truncated) badRequest()
+          data = part.value
+        } else if (!part.file && part.fieldname === 'mode' && mode === undefined &&
+            !part.valueTruncated && typeof part.value === 'string') {
+          mode = part.value.toLowerCase()
+        } else badRequest()
       }
-    },
-    async function (req, reply) {
-      if (!req.isMultipart()) { //https://github.com/fastify/fastify-multipart/blob/master/callback.md
-        fastify.log.error("Not a multipart request. Check it")
-      }
-      fastify.log.info(`Uploading Done at: ${new Date().toISOString()}`)
-      //https://github.com/fastify/fastify-multipart/issues/131
-      //  function onEnd(err) {
-      //    if (err) {
-      //      reply.code(500).send({ err })
-      //    }
-      //  }
-      /*req.multipart(handler, onEnd, {
-          limits: {...},
-        })
-      }*/
+    } catch (err) {
+      if (err.statusCode === 413) throw err
+      badRequest()
     }
-  )
-/*
-  fastify.post('/json', {
-      schema: {
-        description: 'Upload CSR JSON',
-        tags: ['UPLOAD'],
-        body: {
-          type: 'object',
-          //required: [''], //mode can be none, or 'append'/'overwrite'/'stop'(default, if none)
-          properties: {
-            mode: { type: 'string' },
-          }
-        }
-      }
-    },
-    async function (req, reply) {
-      if (!req.isMultipart()) {
-        fastify.log.error("Not a multipart request. Check it")
-      }
-
-      const data = []
-      const parts = req.parts()
-      // Process each part of the multipart form data
-      for await (const part of parts) {
-        //if (part.file) {
-          // Assuming 'file' is the name of the field where the JSON file is uploaded
-          const fileData = await part.toBuffer()
-          const fileContent = fileData.toString()
-          const parsedJson = JSON.parse(fileContent)
-          data.push(...parsedJson);
-        //}
-        fastify.log.info("part is : " + JSON.stringify(part))
-      }
-    //const parts = await req.file()
-    //fastify.log.info(`Uploading data ${JSON.stringify(parts)} at: ${new Date().toISOString()}`)
-    //try {
-      //const buffer = await parts.toBuffer()
-      //const data = JSON.parse(buffer.toString())
-        fastify.log.info(`Uploading data ${data.join(',')}`)
-
-        let mode = 'stop'
-        if (typeof req.body.mode !== 'undefined') {
-           mode = req.body.mode.toLowerCase()
-           if (mode !== 'append' && mode !== 'stop' && mode !=='overwrite') {
-             mode = 'stop'
-           }
-        }
-
-        // Save each data record to the CSR model
-        let shipx, cridx, qryx, code = 201, i=0
-        let dup = [] //duplicated ship-crid in existing data
-        for (const record of data) {
-          shipx = record.CruiseBasicData.ShipName
-          cridx = record.CruiseBasicData.CruiseID
-          qryx = {
-            $and: [{ //find -> findOne 202306 (now write-in-db is after>
-                     "CruiseBasicData.ShipName": { $eq: shipx }
-                  },{"CruiseBasicData.CruiseID": { $eq: cridx }}]
-          }
-          const existingData = await CSR.findOne(qryx)
-
-          if (existingData) {
-            dup.push(`${shipx}-${cridx}-${i}`)
-            if (mode === 'overwrite') {
-              await CSR.updateOne(
-                qryx, record, { new: true, upsert: true }
-              )
-            } else if (mode === 'append') {
-              await CSR.create(record)
-            } //else { //if (mode === 'stop') {
-              //fastify.log.info('Error: Duplicated ship/cruise, and stop writing.\n')
-            //}
-          } else {
-            await CSR.create(record)
-          }
-          i = i+1
-        }
-        if (dup.length === i && mode === 'stop') { code = 200 } //accepted, but no data write into CSR
-        let payload = dup.length > 0? ` but ${dup.join(',')} are duplicated with write-in-mode is '${mode}'` : '.'
-        fastify.log.info("Data uploaded by JSON" + payload)
-        reply.code(code).send({ message: 'Data uploaded successfully' + payload })
-      //} catch (err) {
-      //  fastify.log.error(err)
-      //  reply.code(500).send(JSON.stringify({"Error": err}))
-      //}
+    mode ??= 'stop'
+    if (!data || !['stop', 'append', 'overwrite'].includes(mode)) badRequest()
+    if (mode !== 'stop' && !req.actor.scopes.includes(mode)) {
+      return reply.code(403).send({ Error: 'Forbidden' })
     }
-  )
-*/
+    const reports = Array.isArray(data) ? data : [data]
+    const targets = []
+    const records = []
+    for (const report of reports) {
+      const basic = report?.CruiseBasicData
+      if (!basic || Object.keys(report).some(key => ['_id', '__v', 'createdAt', 'updatedAt'].includes(key))) badRequest()
+      const ship = identifier(basic.ShipName)
+      const id = identifier(basic.CruiseID)
+      const document = new CSR(report)
+      await document.validate()
+      const normalized = document.toObject({ versionKey: false, depopulate: true })
+      delete normalized._id
+      if (ship !== normalized.CruiseBasicData?.ShipName || id !== normalized.CruiseBasicData?.CruiseID) badRequest()
+      targets.push({ ship, id })
+      records.push(normalized)
+    }
+    req.csrUpload = { mode, targets, records }
+  }
+
+  fastify.post('/upload', protectedWrite(fastify, 'upload', {
+    description: 'Upload a CSR XML or JSON file in data. Optional mode is stop, append or overwrite.',
+    tags: ['UPLOAD'],
+    consumes: ['multipart/form-data']
+  }, async (req, reply, audit) => {
+    const { mode, targets, records } = req.csrUpload
+    await audit({ mode, targets })
+    const result = await writeCSRRecords(CSR, records, mode)
+    reply.code(result.code).send(result.payload)
+  }, prepare))
 }

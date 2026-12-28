@@ -9,29 +9,65 @@ import { join } from 'desm'
 import srvapp from './srvapp.mjs'
 import apiConf, { uiConf }  from './module/swagger_config.mjs'
 
+const logFatalProcessError = (eventName, err) => {
+  const detail = err instanceof Error ? err.stack : err
+  console.error(JSON.stringify({
+    level: 'fatal',
+    event: eventName,
+    time: new Date().toISOString(),
+    error: String(detail)
+  }))
+}
+
+process.on('uncaughtException', (err) => {
+  logFatalProcessError('uncaughtException', err)
+  process.exit(1)
+})
+
+process.on('unhandledRejection', (reason) => {
+  logFatalProcessError('unhandledRejection', reason)
+  process.exit(1)
+})
+
+process.on('warning', (warning) => {
+  console.error(JSON.stringify({
+    level: 'warning',
+    event: warning.name,
+    time: new Date().toISOString(),
+    message: warning.message,
+    stack: warning.stack
+  }))
+})
+
 const configSecServ = async (certDir='../config') => {
   const readCertFile = (filename) => {
     return readFileSync(join(import.meta.url, certDir, filename))
-  };
-  try {
-    const [key, cert] = await Promise.all(
-      [readCertFile('privkey.pem'), readCertFile('fullchain.pem')]);
-    return {key, cert, allowHTTP1: true}
-  } catch (err) {
-    console.log('Error: certifite failed. ' + err)
-    process.exit(1)
   }
+  const [key, cert] = await Promise.all(
+    [readCertFile('privkey.pem'), readCertFile('fullchain.pem')])
+  return { key, cert, allowHTTP1: true }
 }
 
 const startServer = async () => {
-  const PORT = 3010
+  const PORT = Number.parseInt(process.env.PORT ?? '3010', 10)
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+    throw new Error(`Invalid PORT: ${process.env.PORT}`)
+  }
+
   const {key, cert, allowHTTP1} = await configSecServ()
   const fastify = Fastify({
       http2: true,
-      trustProxy: true,
+      trustProxy: false,
       https: {key, cert, allowHTTP1},
       requestTimeout: 5000,
-      logger: true,
+      disableRequestLogging: true,
+      logger: {
+        redact: ['req.headers.authorization', 'headers.authorization', 'req.url', 'req.body'],
+        serializers: {
+          req: req => ({ method: req.method, route: req.routeOptions?.url }),
+          err: err => ({ type: err.name, code: err.code })
+        }
+      },
       ajv: {
         customOptions: {
           coerceTypes: 'array'
@@ -55,25 +91,46 @@ const startServer = async () => {
       .prop('TABLE_NOR1', S.string().required())
       .prop('TABLE_NOR2', S.string().required())
       .prop('TABLE_NOR3', S.string().required())
+      .prop('CSR_BULK_DELETE_ENABLED', S.string().enum(['true', 'false']).default('false'))
+      .prop('CSR_CORS_ORIGINS', S.string())
       .prop('TABLE_LGD', S.string().required())
       .valueOf()
-  }).ready((err) => {
-    if (err) console.error(err)
   })
 
+  fastify.addHook('onResponse', async (req, reply) => {
+    req.log.info({ method: req.method, route: req.routeOptions.url, status: reply.statusCode,
+      peer: req.raw.socket.remoteAddress }, 'Request completed')
+  })
   fastify.register(Swagger, apiConf)
   fastify.register(SwaggerUI, uiConf)
   fastify.register(srvapp)
 
-  fastify.listen({ port: PORT }, function (err, address) {
-    if (err) {
-      fastify.log.error(err)
-      process.exit(1)
+  let shuttingDown = false
+  const closeServer = async (signal) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    fastify.log.info({ signal }, 'Shutting down server')
+    try {
+      await fastify.close()
+      fastify.log.info({ signal }, 'Server shutdown completed')
+    } catch (err) {
+      fastify.log.error({ err, signal }, 'Server shutdown failed')
+      process.exitCode = 1
     }
-    //fastify.swagger()
-    fastify.log.info(`server listening on ${address}`)
-  })
+  }
+
+  process.once('SIGINT', () => void closeServer('SIGINT'))
+  process.once('SIGTERM', () => void closeServer('SIGTERM'))
+
+  const address = await fastify.listen({ port: PORT })
+  fastify.log.info(`server listening on ${address}`)
+  return fastify
 }
 
-startServer()
+try {
+  await startServer()
+} catch (err) {
+  logFatalProcessError('startupError', err)
+  process.exit(1)
+}
 

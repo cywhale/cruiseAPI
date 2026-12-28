@@ -1,0 +1,71 @@
+# CSR 存取與維護指引
+
+## 讀取
+
+GET 不需要 Token。保留人名、整船查詢、JSON 與 CSV，不強制分頁或限制回傳筆數。公開資料仍可被下載，請勿把查詢驗證當作保密措施。船位 API 維持原行為。
+
+- `/cruise/csrqry?ship=NOR1` 可查整船。`/cruise/csrqry/NOR1/T057` 可查單一航次。
+- `/cruise/csrqry?ship=OR1,OR2,OR3,NOR1,NOR2,NOR3&crid=*&leader=*&user=*&plan=*&start=2024-01-01&end=2024-12-31&append=&format=csv&tz=8` 保留原有時間邊界和輸出時區。
+- 至少提供一項有效篩選。只有星號、輸出選項或 append 不算篩選。未知、重複、格式錯誤或空值參數回 400，允許 `append=`。日期使用 YYYY-MM-DD 或 ISO 日期時間，建議明示 UTC。時間區間比較 StartDate，含兩端。
+- 查詢值最多 512 字元，多選最多 32 項，每項最多 3 個星號。船名和航次支援英數、底線、點與連字號。user 和 item 同時提供時兩者都須符合。MongoDB 查詢逾 15 秒會失敗，不會悄悄截短。
+- CORS 預設允許 api.odb、cruise.oc、service.oc 和 odbview.oc 的 NTU HTTPS 網站。可用 `CSR_CORS_ORIGINS` 提供逗號分隔的完整來源覆蓋預設。IP 和轉送標頭不授予權限。
+
+## 管理者核發與撤銷
+
+在專案根目錄以服務帳號執行。確認 config 目錄僅服務帳號可寫。請用完整指令 `pnpm run csr-token`，避免誤用 npm 的 token 管理功能。
+
+```sh
+pnpm run csr-token issue --user editor-a --scope patch
+pnpm run csr-token issue --user editor-b --scope patch,delete --ttl 2h
+pnpm run csr-token issue --user uploader-a --scope upload,overwrite --ttl 180d
+pnpm run csr-token list
+pnpm run csr-token revoke TOKEN_ID
+pnpm run csr-token revoke --user editor-a
+```
+
+核發時只顯示一次完整 Bearer 字串，請私下交給指定同事。每人與每個程式各用一份。預設台灣時間次日 00:00 失效。含編輯或刪除權限時，指定期限也不能延長至隔天。只有上傳類權限可延長至 180 天。期限單位為 m、h、d。遺失或離職時立即撤銷，換機時重新核發。每次請求重新讀取，無須重啟。
+
+雜湊紀錄在 `config/access-tokens.json`，權限 600。缺少、損壞或權限過寬時拒絕寫入。若管理指令因 .lock 檔失敗，先確認無其他核發或撤銷程序，再由管理者處理殘留鎖。不要把憑證放進網址、版本庫、共用批次檔或截圖。
+
+## Windows 上傳
+
+把 windows 目錄的兩個檔案放在同一個資料夾。在 Windows PowerShell 中進入該資料夾，以實際上傳的 Windows 帳號執行一次設定，依提示貼入憑證。使用 Windows 本機加密儲存，換使用者或電腦須重新設定。
+
+```powershell
+.\csr-upload.ps1 -Setup
+.\csr-upload.cmd "C:\CSR\report.xml"
+.\csr-upload.cmd "C:\CSR\report.xml" overwrite
+.\csr-upload.ps1 -Forget
+```
+
+最後一行只在移除本機憑證時使用，伺服器撤銷仍需管理者操作。工具使用 HTTPS 直連正式站，勿用測試資料呼叫。請依單位政策核准腳本執行。
+
+原 curl 仍可用。以下為 Bash 範例，輸入完整 Bearer 字串，請勿開啟 shell tracing 或 curl 詳細日誌。
+
+```bash
+read -rs -p 'Authorization: ' CSR_AUTH
+printf 'Authorization: %s\n' "$CSR_AUTH" | curl --fail-with-body -H @- \
+  -F 'data=@report.xml' -F 'mode=stop' https://api.odb.ntu.edu.tw/cruise/data/upload
+unset CSR_AUTH
+```
+
+## Swagger 和寫入規格
+
+在 Swagger UI 點 Authorize，貼入 csr_ 開頭的 Token 即可。若貼入完整字串，介面會自動整理重複的 Bearer 和空格。直接使用 curl 或其他程式時，仍須傳送標準的 Authorization 標頭，格式為 Bearer 加一個空格及 Token。操作完成請登出，勿轉貼自動產生的 curl。重新整理後需再次輸入。401 代表憑證缺少、失效或無法驗證，403 代表權限不足或功能停用。
+
+| 操作 | 權限和限制 |
+|---|---|
+| POST /data/upload | multipart 檔案欄位 data。stop 須 upload，覆蓋另須 overwrite，追加另須 append。XML 或 JSON 最多 20 MB。 |
+| PATCH /csrqry/:ship/:id | patch。JSON 只接受 field 和 value。例 `{"field":"CruiseBasicData.CruiseID","value":"TEST002"}`。欄位選項見 Swagger，數值用 JSON number，陣列須整組提交。禁止更改船名及系統欄位。 |
+| DELETE /csrqry/:ship/:id | delete。成功 204，找不到回 404。改號撞號、單筆更新或刪除遇到重複紀錄回 409。 |
+| DELETE /csrqry/start/:start 或 /updated/:start | 預設停用。需管理者啟用 CSR_BULK_DELETE_ENABLED=true 及 bulk-delete 權限。須單船 ship 和 end，最多 50 筆。第一次只預覽，60 秒內以相同 Token 和條件重送，將 confirmation 放在 X-CSR-Confirm 標頭。僅最新一次預覽有效。 |
+
+寫入佇列限單一 API 程序。不要同時執行多個寫入實例或由其他程式直接異動 CSR。多筆資料先驗證再依序寫入，資料庫故障時可能已部分完成，請先核對再重試，尤其是 append。不要對已有重複文件的航次使用 overwrite。
+
+## 部署與還原
+
+1. 先通知 Windows 上傳人員、Swagger 編輯者、兩個轉送網站、整船匯入、Python 及 QC 使用者。確認公開代理不會代加寫入憑證，請管理者確認 nginx 保留 Authorization 並不記錄敏感內容。
+2. 備份現行版本含未提交修改、設定與 CSR，驗證能在隔離環境還原。測試環境使用獨立資料庫與假船假航次。執行 `pnpm test`、`pnpm build`，分別測試原始碼及編譯版。以測試站驗證 Windows 和 Swagger 真實操作。
+3. 先核發必要憑證。確認仍為單一程序、批次刪除關閉、日誌目錄可寫、使用最小權限資料庫帳號。取得核准後執行 `pm2 restart csrqry`，核對 PM2 狀態、合法 GET 和 CSV、既有前端查詢。勿對正式資料執行測試寫入。
+4. `logs/audit/csr-audit-YYYY-MM-DD.jsonl` 依 UTC 分檔，於寫入事件時清理超過 180 天的稽核檔。記錄連線對端、操作者代號、目標與結果，不信任轉送來源。觀察 401、403、409、500、查詢耗時及稽核失敗。調查中須另行保全證據，禁止清除 PM2 日誌。
+5. 若需回復，先由管理者封鎖寫入，再還原部署前程式快照，保留已輪替的資料庫密碼、Token 與日誌。經核准重啟並驗證唯讀服務。舊程式缺乏寫入授權，不能直接恢復對外寫入。資料還原另行審核。

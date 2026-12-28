@@ -5,6 +5,17 @@ import { normalizeCSRInstruments } from '../module/csrInstrumentNormalizer.mjs'
 //import mongoose from 'mongoose'
 //import csrSchema from '../models/csrSchema.mjs'
 
+const validateKeys = (value, depth = 0) => {
+  if (depth > 16) throw new Error('Invalid document depth')
+  if (!value || typeof value !== 'object') return
+  for (const [key, child] of Object.entries(value)) {
+    if (key.includes('.') || key.startsWith('$') || ['__proto__', 'constructor', 'prototype'].includes(key)) {
+      throw new Error('Invalid document key')
+    }
+    validateKeys(child, depth + 1)
+  }
+}
+
 async function xmlHandler (fastify, opts) {
   fastify.decorate('onFile', onFile)
 
@@ -95,7 +106,10 @@ async function xmlHandler (fastify, opts) {
       }
     }
     if (dataFetched) {
-      normalizeCSRInstruments(data)
+      for (const record of Array.isArray(data) ? data : [data]) {
+        validateKeys(record)
+        normalizeCSRInstruments(record)
+      }
     }
     if (dataFetched) { part.value = data }
   }

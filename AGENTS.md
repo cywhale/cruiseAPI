@@ -1,35 +1,31 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- `src/index.mjs` boots the Fastify server and wires Swagger/UI; `srvapp.mjs` registers routes.
-- Domain modules sit under `src/routes/` (e.g. `csrqry.mjs`, `shiploc.mjs`), with shared data helpers in `src/plugins/` and database wiring in `src/module/knexconn.mjs` and `src/plugins/db.mjs`.
-- Schemas live in `src/models/`; static assets surface from `public/`; runtime certificates and `.env` values belong in `config/`.
-- Build artifacts are emitted into `build/`; `data/` holds reference payloads that are safe to tweak for local runs.
+- `src/index.mjs` creates the HTTPS Fastify server; `src/srvapp.mjs` and `src/router.mjs` register infrastructure and routes.
+- API handlers live in `src/routes/`; Fastify decorators and adapters live in `src/plugins/`; shared database and transformation logic lives in `src/module/`.
+- Mongoose schemas are in `src/models/`. XML fixtures belong in `data/`, executable regression checks in `tests/`, static files in `public/`, and generated output in `build/`.
+- Runtime secrets, Mongo/SQL settings, and TLS certificates belong in `config/` and must not be committed.
 
 ## Build, Test, and Development Commands
-- `pnpm install` installs dependencies; stick with pnpm to avoid lockfile drift.
-- `pnpm start` runs the HTTPS Fastify server from source with live reload.
-- `pnpm estart` launches the esbuild pipeline in watch mode for iterative bundling.
-- `pnpm build` produces a clean `build/` bundle; run this before packaging deployments.
-- `pnpm prod` serves the compiled output; mimic production when verifying TLS behavior.
+- `pnpm install` installs dependencies without introducing another lockfile.
+- `pnpm dev` runs source with Node watch mode. `PORT=3310 pnpm start` runs source without watch on an isolated local port.
+- `pnpm test` runs all upload, normalization, timezone, overwrite, route-error, CSV-cleanup, and CSR security checks.
+- `pnpm build` recreates `build/`; `PORT=3311 pnpm prod` smoke-tests the compiled bundle.
+- `pnpm estart` watches the esbuild pipeline when bundle-level iteration is required.
 
 ## Coding Style & Naming Conventions
-- Use ES modules (`.mjs`) with top-level `import`/`export`; prefer single quotes and omit semicolons unless required.
-- Default to two-space indentation and align multiline literals for readability (see `src/index.mjs` for reference).
-- Route files stay lowercase and describe the prefix (`csrqry.mjs`), while plugins/models use descriptive camelCase (e.g. `convertCSV.mjs`).
-- Keep helpers pure; expose Fastify decorators via `fastify.decorate` inside plugins rather than global state.
+Use ES modules (`.mjs`), two-space indentation, single quotes, and no semicolons unless required. Keep route filenames lowercase and prefix-oriented (`csrqry.mjs`); use descriptive camelCase for plugins, models, and helpers. Prefer pure helpers and expose shared Fastify services through decorators.
 
 ## Testing Guidelines
-- No automated harness exists yet—when adding tests, place Fastify integration specs under `tests/routes/<name>.test.mjs` and use `fastify.inject`.
-- Cover CSV export branches and database connectors with fixture-backed scenarios; ensure certificates in `config/` are stubbed or mocked.
-- Document manual checks (e.g. `GET /csrqry/:id`) in PRs until automated coverage is in place.
+Tests are executable Node scripts named `tests/verify-*.mjs`; Fastify route tests should use `fastify.inject` with mocked database methods. Use the XML fixtures in `data/` for parser/upload coverage. Never run destructive DELETE or overwrite tests against production data. Before deployment, run `pnpm test`, `pnpm build`, then smoke-test both source and compiled servers on unused ports.
+
+## Error Handling & Production Operations
+Always `await` or return database, stream, and filesystem promises; detached `.then()` chains can bypass Fastify and terminate the process through `unhandledRejection`. Keep one Mongo connection in `src/plugins/db.mjs`; models must reuse it. CSV temporary descriptors and files must be cleaned on success, failure, and client disconnect. Preserve SIGINT/SIGTERM shutdown hooks for Mongo and Knex.
+
+PM2 production processes do not pick up file changes until reload/restart. Do not reload, restart, or test-write production unless explicitly authorized; use `PORT` overrides for local verification and inspect fatal logs before restarting a failed service.
+
+## CSR access
+See [CSR-ACCESS.md](CSR-ACCESS.md) for token management and rollout. Use `pnpm run csr-token` only. Keep the token store, lock, audit logs and secrets out of Git. Maintain one write process, authorize before multipart parsing and again in the shared queue, and keep database mutations out of response hooks. Test writes only with synthetic identities and isolated stores. Preserve public names, complete unpaginated GET results and the default-off batch deletion switch.
 
 ## Commit & Pull Request Guidelines
-- Follow the existing imperative, present-tense subject style (`Add plan to query PlanName...`); keep subjects under ~65 characters.
-- Each PR should summarize API changes, note config impacts, and link the tracking issue; include screenshots or curl examples for new endpoints.
-- Flag schema or migration updates in the description and update Swagger config when response shapes change.
-
-## Security & Configuration Tips
-- Populate `config/.env` with the required keys from `src/index.mjs`; never commit real credentials or certs.
-- TLS certs (`privkey.pem`, `fullchain.pem`) must exist locally before `pnpm start`; check them into secure secrets storage, not the repo.
-- Rotate Mongo and SQL connectors when adding new agents; prefer environment overrides instead of code edits.
+Use imperative subjects under about 65 characters. PRs should summarize API behavior, schema/config effects, tests run, and curl examples. Update Swagger and `CHANGES.md` when contracts or release behavior change.

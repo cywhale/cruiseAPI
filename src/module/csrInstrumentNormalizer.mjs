@@ -14,13 +14,17 @@ const normalizeInstrumentItem = (item) => {
   const key = cleanText(item.key ?? item.Key)
   const value = cleanText(item.value ?? item.Value)
   const checkValue = cleanText(item.checkValue ?? item.CheckValue)
+  const malfunctionDescription = cleanText(item.malfunctionDescription ?? item.MalfunctionDescription)
+  const processingDescription = cleanText(item.processingDescription ?? item.ProcessingDescription)
 
-  if (!key && !value && !checkValue) return null
+  if (!key && !value && !checkValue && !malfunctionDescription && !processingDescription) return null
 
   const normalized = {}
   if (key) normalized.key = key
   if (value) normalized.value = value
   if (checkValue) normalized.checkValue = checkValue
+  if (malfunctionDescription) normalized.malfunctionDescription = malfunctionDescription
+  if (processingDescription) normalized.processingDescription = processingDescription
   return normalized
 }
 
@@ -36,14 +40,21 @@ const normalizeInstrumentItems = (block) => {
   const keys = asArray(block.Key)
   const values = asArray(block.Value)
   const checkValues = asArray(block.CheckValue)
+  const malfunctionDescriptions = asArray(block.MalfunctionDescription)
+  const processingDescriptions = asArray(block.ProcessingDescription)
   const length = Math.max(keys.length, values.length, checkValues.length)
+  const hasItemDescriptions =
+    malfunctionDescriptions.length === length ||
+    processingDescriptions.length === length
   const items = []
 
   for (let index = 0; index < length; index += 1) {
     const item = normalizeInstrumentItem({
       Key: keys[index],
       Value: values[index],
-      CheckValue: checkValues[index]
+      CheckValue: checkValues[index],
+      MalfunctionDescription: hasItemDescriptions ? malfunctionDescriptions[index] : undefined,
+      ProcessingDescription: hasItemDescriptions ? processingDescriptions[index] : undefined
     })
     if (item) items.push(item)
   }
@@ -61,8 +72,12 @@ const normalizeInstrumentBlock = (block, withDescriptions = false) => {
   }
 
   if (withDescriptions) {
-    const malfunction = cleanText(block.MalfunctionDescription)
-    const processing = cleanText(block.ProcessingDescription)
+    const malfunction = Array.isArray(block.MalfunctionDescription)
+      ? undefined
+      : cleanText(block.MalfunctionDescription)
+    const processing = Array.isArray(block.ProcessingDescription)
+      ? undefined
+      : cleanText(block.ProcessingDescription)
     if (malfunction) normalized.MalfunctionDescription = malfunction
     if (processing) normalized.ProcessingDescription = processing
   }

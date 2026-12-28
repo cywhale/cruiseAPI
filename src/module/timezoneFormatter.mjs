@@ -45,12 +45,34 @@ export const formatDateWithOffset = (value, offsetMinutes = 0) => {
   ].join('')
 }
 
-export const formatCSRDateFields = (record, offsetMinutes) => {
-  if (offsetMinutes === null || offsetMinutes === undefined) return record
 
+const emptyArrayBlock = (fields) => Object.fromEntries(fields.map((field) => [field, []]))
+
+const withCSRCompatibilityDefaults = (record) => {
   const output = typeof record.toObject === 'function'
     ? record.toObject({ depopulate: true })
     : { ...record }
+
+  output.Participants ??= emptyArrayBlock(['Department', 'Name'])
+  output.CruiseData ??= emptyArrayBlock(['Item', 'CollectionNum', 'CollectionOwner', 'ReasonChecked', 'Reason'])
+
+  for (const key of ['Physical', 'Biogeochemical', 'Biology', 'Geology', 'Geophysics', 'Atmosphere', 'Other']) {
+    output[key] ??= emptyArrayBlock(['Equipment', 'Summary1', 'Summary2', 'DataOwner'])
+  }
+
+  output.ShipboardInstrument ??= {
+    items: [],
+    MalfunctionDescription: null,
+    ProcessingDescription: null
+  }
+  output.NonshipboardInstrument ??= { items: [] }
+
+  return output
+}
+
+export const formatCSRDateFields = (record, offsetMinutes) => {
+  const output = withCSRCompatibilityDefaults(record)
+  if (offsetMinutes === null || offsetMinutes === undefined) return output
 
   if (!output.CruiseBasicData) return output
 
@@ -62,6 +84,5 @@ export const formatCSRDateFields = (record, offsetMinutes) => {
 }
 
 export const formatCSRDateFieldsForOutput = (data, offsetMinutes) => {
-  if (offsetMinutes === null || offsetMinutes === undefined) return data
   return data.map((record) => formatCSRDateFields(record, offsetMinutes))
 }

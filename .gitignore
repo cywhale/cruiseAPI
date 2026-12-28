@@ -53,3 +53,5 @@
 **/.yarnrc
 **/.venv
 **/.python-version
+/config/access-tokens.json*
+/logs/audit/

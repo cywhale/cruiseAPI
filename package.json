@@ -1,19 +1,25 @@
 {
 	"name": "ODB Cruise API",
 	"type": "module",
-	"version": "0.3.5",
+	"version": "0.4.0",
 	"description": "Cruise API of ODB",
 	"main": "index.mjs",
 	"scripts": {
-		"start": "node --watch ./src/index.mjs",
+		"start": "node --trace-uncaught --trace-warnings ./src/index.mjs",
+		"dev": "node --watch ./src/index.mjs",
 		"estart": "node --watch ./esbuild.mjs start",
-		"test": "pnpm test:csr-normalize && pnpm test:csr-upload && pnpm test:tz && pnpm test:overwrite",
+		"csr-token": "node ./scripts/token.mjs",
+		"test": "pnpm test:csr-normalize && pnpm test:csr-upload && pnpm test:instrument-descriptions && pnpm test:tz && pnpm test:overwrite && pnpm test:error-handling && pnpm test:csv-error-handling && pnpm test:security",
+		"test:security": "node ./tests/verify-csr-security.mjs",
 		"test:csr-normalize": "node ./tests/verify-csr-instrument-normalization.mjs",
 		"test:csr-upload": "node ./tests/verify-csr-upload-flow.mjs",
+		"test:instrument-descriptions": "node ./tests/verify-csr-instrument-item-descriptions.mjs",
 		"test:tz": "node ./tests/verify-timezone-formatter.mjs",
 		"test:overwrite": "node ./tests/verify-overwrite-replacement.mjs",
+		"test:error-handling": "node ./tests/verify-route-error-handling.mjs",
+		"test:csv-error-handling": "node ./tests/verify-csv-error-handling.mjs",
 		"build": "rm -rf build && node ./esbuild.mjs build",
-		"prod": "node --watch ./build/index.mjs"
+		"prod": "node --trace-uncaught --trace-warnings ./build/index.mjs"
 	},
 	"keywords": [
 		"Marine Research Vessels",

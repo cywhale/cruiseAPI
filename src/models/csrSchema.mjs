@@ -50,7 +50,9 @@ const csrFieldSchema = new Schema({
 const csrInstrumentItemSchema = new Schema({
       key: String,
       value: String,
-      checkValue: String
+      checkValue: String,
+      malfunctionDescription: String,
+      processingDescription: String
 }, { required: false, _id : false })
 
 const csrInstrumentBlockSchema = new Schema({
